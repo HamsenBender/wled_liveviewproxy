@@ -1,35 +1,46 @@
-name: "Release"
+name: Release
 
 on:
   release:
-    types:
-      - "published"
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (e.g. v0.2.5)
+        required: true
+        type: string
 
 permissions: {}
 
 jobs:
   release:
-    name: "Release"
-    runs-on: "ubuntu-latest"
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
-      - name: "Checkout the repository"
-        uses: "actions/checkout@v5"
-
-      - name: "Adjust version number"
-        shell: "bash"
+      - name: Check existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          yq -i -o json '.version="${{ github.event.release.tag_name }}"' \
-            "${{ github.workspace }}/custom_components/wled_liveviewproxy/manifest.json"
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName | grep -Fx -- "$RELEASE_TAG"
 
-      - name: "ZIP the integration directory"
-        shell: "bash"
-        run: |
-          cd "${{ github.workspace }}/custom_components/wled_liveviewproxy"
-          zip wled_liveviewproxy.zip -r ./
-
-      - name: "Upload the ZIP file to the release"
-        uses: softprops/action-gh-release@v2.2.1
+      - uses: actions/checkout@v5
         with:
-          files: ${{ github.workspace }}/custom_components/wled_liveviewproxy/wled_liveviewproxy.zip
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Package tagged integration
+        working-directory: custom_components/wled_liveviewproxy
+        run: |
+          jq --arg version "$RELEASE_TAG" '.version = $version' manifest.json > manifest.tmp
+          mv manifest.tmp manifest.json
+          zip -r "$RUNNER_TEMP/wled_liveviewproxy.zip" .
+          unzip -t "$RUNNER_TEMP/wled_liveviewproxy.zip"
+
+      - name: Attach ZIP to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/wled_liveviewproxy.zip" --repo "$GITHUB_REPOSITORY"
